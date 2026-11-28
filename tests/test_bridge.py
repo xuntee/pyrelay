@@ -247,14 +247,15 @@ class TestAiBridgeE2E(unittest.TestCase):
                 "--",
                 sys.executable,
                 "-c",
-                "print(123+456)",
+                "print('你好 (pyrelay)', 123+456)",
             ],
             env=env,
             text=True,
+            encoding="utf-8",
         )
         exec_data = json.loads(out_exec)
         self.assertTrue(exec_data["ok"])
-        self.assertEqual(exec_data["stdout"].strip(), "579")
+        self.assertEqual(exec_data["stdout"].strip(), "你好 (pyrelay) 579")
 
 
 if __name__ == "__main__":

@@ -327,12 +327,13 @@ class BridgeClient:
     def exec(
         self,
         node: str,
-        cmd: str,
+        cmd: str = "",
         cwd: Optional[str] = None,
         timeout: float = 120.0,
         env: Optional[Dict[str, str]] = None,
         stdin_data: bytes = b"",
         max_output: int = 2 * 1024 * 1024,
+        argv: Optional[List[str]] = None,
     ) -> dict:
         hdr: dict = {
             "type": "exec",
@@ -341,6 +342,8 @@ class BridgeClient:
             "timeout": timeout,
             "max_output": max_output,
         }
+        if argv:
+            hdr["argv"] = argv
         if cwd:
             hdr["cwd"] = cwd
         if env:
@@ -747,6 +750,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     parser = build_parser()
     args = parser.parse_args()
     as_json = bool(getattr(args, "as_json", False))
@@ -813,7 +823,14 @@ def main() -> None:
                 cmd_parts = args.cmd
                 if cmd_parts and cmd_parts[0] == "--":
                     cmd_parts = cmd_parts[1:]
-                cmd_str = " ".join(cmd_parts).strip()
+                if not cmd_parts:
+                    raise BridgeError("empty command")
+                if len(cmd_parts) == 1:
+                    cmd_str = cmd_parts[0].strip()
+                    argv_list = None
+                else:
+                    cmd_str = " ".join(shlex.quote(p) for p in cmd_parts)
+                    argv_list = cmd_parts
                 if not cmd_str:
                     raise BridgeError("empty command")
                 env_dict = {}
@@ -834,6 +851,7 @@ def main() -> None:
                     env=env_dict or None,
                     stdin_data=stdin_data,
                     max_output=args.max_output,
+                    argv=argv_list,
                 )
                 if as_json:
                     _print_json(res)

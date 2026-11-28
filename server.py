@@ -545,7 +545,9 @@ class AgentServer:
             return
 
         cmd = header.get("cmd", "")
-        if not isinstance(cmd, str) or not cmd.strip():
+        argv = header.get("argv")
+        use_argv = isinstance(argv, list) and len(argv) > 0 and all(isinstance(a, str) for a in argv)
+        if not use_argv and (not isinstance(cmd, str) or not cmd.strip()):
             self._send_error(channel, node_id, header, "empty command")
             return
 
@@ -570,7 +572,7 @@ class AgentServer:
         t0 = time.monotonic()
         timed_out = False
         popen_kwargs = {
-            "shell": True,
+            "shell": not use_argv,
             "cwd": cwd,
             "env": env,
             "stdin": subprocess.PIPE if body else subprocess.DEVNULL,
@@ -581,7 +583,7 @@ class AgentServer:
             popen_kwargs["start_new_session"] = True
 
         try:
-            proc = subprocess.Popen(cmd, **popen_kwargs)
+            proc = subprocess.Popen(argv if use_argv else cmd, **popen_kwargs)
             try:
                 out_bytes, err_bytes = proc.communicate(
                     input=body if body else None, timeout=timeout
