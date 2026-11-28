@@ -150,6 +150,9 @@ python3 client.py download --node <NODE_ID> /remote/path/result.log ./result.log
 6. **Watch for `"truncated": true`**: Default `--max-output` is `2097152` bytes (2 MiB). If output is truncated, narrow the command (`head`/`tail`/`grep`) or `download` the file to inspect locally.
 7. **Prefer `upload`/`download` over `echo`/`cat` for large or binary files**: Faster, binary-safe, and SHA-256 verified.
 8. **Check exit codes**: `client.py` exits with `0` on success, the remote command's exit code on `exec` failure, or `1`/`2` on transport/auth/usage error.
+9. **Windows PowerShell quoting tip**: When running multiline or nested-quote remote commands from Windows PowerShell (e.g. `exec -- bash -c '...'`), Windows argument quoting rules can mangle quotes before `client.py` receives them. Prefer passing a script via stdin:
+   - CLI: `python client.py exec --node <NODE_ID> --stdin-file ./script.sh --json -- bash`
+   - SDK: `c.exec(node, "bash", stdin_data=b"...\n")`
 
 ---
 
@@ -180,11 +183,27 @@ with BridgeClient(
     port=int(os.environ.get("PYRELAY_PORT", 9981)),
     token=os.environ["PYRELAY_TOKEN"],
 ) as c:
-    nodes = c.list_nodes()
+    nodes = c.list_nodes()  # returns list[dict], NOT {"ok": True, "nodes": [...]}
     res = c.exec("gpu-01", "uname -a", cwd="/workspace", timeout=15)
+    # For multiline / nested-quote scripts (especially from Windows), pass via stdin_data:
+    res2 = c.exec("gpu-01", "bash", stdin_data=b"set -e\necho 'hello'\n", timeout=30)
     c.upload("gpu-01", "./job.py", "/workspace/job.py", compress=True)
     c.download("gpu-01", "/workspace/out.json", "./out.json", compress=True)
 ```
+
+### SDK Return Value Reference (Important Differences from CLI `--json`)
+
+> **Note**: Unlike CLI `--json` (which wraps every response in `{"ok": true, ...}`), `list_nodes()`, `info()`, and `ping()` return the inner value directly, and transport/remote errors raise `BridgeError` (or `PermissionError` on auth failure).
+
+| Method | Return Type & Shape |
+|---|---|
+| `c.ping()` | `float` — RTT in milliseconds |
+| `c.list_nodes(tag=None)` | `list[dict]` — list of node dicts directly (not wrapped in `{"ok": ..., "nodes": ...}`) |
+| `c.info(node)` | `dict` — node metadata dict directly (not wrapped in `{"ok": ..., "info": ...}`) |
+| `c.ls(node, path=".")` | `dict` — `{"ok": True, "node": str, "path": str, "entries": [{"name", "type", "size", "mtime"}, ...]}` |
+| `c.exec(node, cmd, ...)` | `dict` — `{"ok": bool, "node": str, "exit_code": int, "stdout": str, "stderr": str, "cwd": str, "duration_ms": int, "timed_out": bool, "truncated": bool}` |
+| `c.upload(node, local_path, remote_path, ...)` | `dict` — `{"ok": True, "node": str, "local_path": str, "remote_path": str, "size": int, "sha256": str, "duration_ms": int}` |
+| `c.download(node, remote_path, local_path, ...)` | `dict` — `{"ok": True, "node": str, "remote_path": str, "local_path": str, "size": int, "sha256": str, "duration_ms": int}` |
 
 ---
 
