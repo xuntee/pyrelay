@@ -257,6 +257,34 @@ class TestAiBridgeE2E(unittest.TestCase):
         self.assertTrue(exec_data["ok"])
         self.assertEqual(exec_data["stdout"].strip(), "你好 (pyrelay) 579")
 
+    def test_09_server_shorthand_cli_and_validation(self):
+        # Shorthand with IP, token, explicit node name
+        a1 = server.parse_args(["198.51.100.10", "Abcd@2026", "gpu-01"])
+        self.assertEqual(a1.host, "198.51.100.10")
+        self.assertEqual(a1.port, server.DEFAULT_PORT)
+        self.assertEqual(a1.token, "Abcd@2026")
+        self.assertEqual(a1.name, "gpu-01")
+
+        # Shorthand with domain, auto hostname, and host:port
+        a2 = server.parse_args(["bridge.example.com", "Abcd@2026"])
+        self.assertEqual(a2.host, "bridge.example.com")
+        self.assertEqual(a2.port, server.DEFAULT_PORT)
+        self.assertEqual(a2.name, socket.gethostname())
+
+        a3 = server.parse_args(["bridge.example.com:9988", "Abcd@2026"])
+        self.assertEqual(a3.host, "bridge.example.com")
+        self.assertEqual(a3.port, 9988)
+
+        # Invalid hosts must be rejected
+        for bad_host in ("not_a_host", "999.999.1.1", "Abcd@2026", "bad host.com"):
+            with self.assertRaises(ValueError):
+                server.parse_args([bad_host, "Abcd@2026"])
+
+        # Weak tokens must be rejected (<=8 chars, missing digit, missing letter, missing symbol)
+        for bad_token in ("Ab@12345", "abcdefghi", "123456789", "Abcdef123", "123456@78", "Abcd @2026"):
+            with self.assertRaises(ValueError):
+                server.parse_args(["198.51.100.10", bad_token])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

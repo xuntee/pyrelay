@@ -64,12 +64,25 @@ python3 bridge.py --port 9981 --token "your-strong-secret-token"
 
 ### 2. 在目标机器上启动服务端（只需拷贝 `server.py` 一个文件）
 
+支持**精简位置参数**（重启后快速拉起，省略节点名时自动获取 `hostname`；自动校验 IP/域名以及 Token 强度：长度 > 8 且包含字母+数字+特殊符号）：
+
+```bash
+# 精简启动（指定节点名）
+python3 server.py <BRIDGE_IP> "<TOKEN>" gpu-01
+
+# 极简启动（自动获取系统 hostname，支持域名及 host:port）
+python3 server.py bridge.example.com "<TOKEN>"
+python3 server.py bridge.example.com:9981 "<TOKEN>"
+```
+
+也支持完整参数模式：
+
 ```bash
 # 服务器 A（例如 GPU 开发机）
-python3 server.py --host <BRIDGE_IP> --port 9981 --token "your-strong-secret-token" --name gpu-01 --tags gpu,linux
+python3 server.py --host <BRIDGE_IP> --port 9981 --token "<TOKEN>" --name gpu-01 --tags gpu,linux
 
 # 服务器 B（例如只读日志机，限制在 /var/log 目录）
-python3 server.py --host <BRIDGE_IP> --port 9981 --token "your-strong-secret-token" --name log-01 --tags prod --allowed-root /var/log --read-only
+python3 server.py --host <BRIDGE_IP> --port 9981 --token "<TOKEN>" --name log-01 --tags prod --allowed-root /var/log --read-only
 ```
 
 ### 3. 客户端操作（CLI / Agent 调用）

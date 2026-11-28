@@ -20,10 +20,12 @@ import argparse
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import platform
+import re
 import secrets
 import signal
 import socket
@@ -786,18 +788,110 @@ class AgentServer:
             self._send_error(channel, node_id, header, str(e))
 
 
-def parse_args() -> argparse.Namespace:
+_DOMAIN_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def parse_host_port(raw_host: str, default_port: int) -> Tuple[str, int]:
+    """Parse 'host', 'host:port', or '[ipv6]:port' into (host, port)."""
+    s = (raw_host or "").strip()
+    if not s:
+        raise ValueError("host cannot be empty")
+    port = default_port
+    if s.startswith("["):
+        end = s.find("]")
+        if end == -1:
+            raise ValueError(f"invalid IPv6 host syntax: {raw_host!r}")
+        host = s[1:end]
+        rest = s[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                raise ValueError(f"invalid host:port syntax: {raw_host!r}")
+            port = int(rest[1:])
+    elif s.count(":") == 1:
+        host, port_str = s.rsplit(":", 1)
+        if not port_str.isdigit():
+            raise ValueError(f"invalid port in host: {raw_host!r}")
+        port = int(port_str)
+    else:
+        host = s
+
+    if not (1 <= port <= 65535):
+        raise ValueError(f"port out of range (1-65535): {port}")
+    return host, port
+
+
+def validate_host(host: str) -> str:
+    """Validate that host is a valid IPv4/IPv6 address, 'localhost', or domain name."""
+    h = (host or "").strip()
+    if not h or len(h) > 253:
+        raise ValueError(f"invalid host (must be valid IP or domain): {host!r}")
+    try:
+        ipaddress.ip_address(h)
+        return h
+    except ValueError:
+        pass
+    if h.lower() == "localhost":
+        return h
+    labels = h.rstrip(".").split(".")
+    if len(labels) < 2:
+        raise ValueError(f"invalid host (must be valid IP or domain): {host!r}")
+    if not all(_DOMAIN_LABEL_RE.match(lbl) for lbl in labels):
+        raise ValueError(f"invalid host (must be valid IP or domain): {host!r}")
+    # Reject numeric-only pseudo-domains like 999.999.1.1
+    if not any("a" <= c.lower() <= "z" for c in labels[-1]):
+        raise ValueError(f"invalid host (invalid IP or domain TLD): {host!r}")
+    return h
+
+
+def validate_token(token: str) -> str:
+    """Validate token: length > 8, no whitespace, and must contain letter + digit + special char."""
+    if not token:
+        raise ValueError("missing token (pass positional TOKEN, --token, or set $PYRELAY_TOKEN)")
+    if len(token) <= 8:
+        raise ValueError(f"weak token: length must be > 8 (got {len(token)})")
+    if any(c.isspace() for c in token):
+        raise ValueError("invalid token: must not contain whitespace")
+    has_letter = any(("a" <= c <= "z") or ("A" <= c <= "Z") for c in token)
+    has_digit = any("0" <= c <= "9" for c in token)
+    has_special = any((not c.isalnum()) and (not c.isspace()) for c in token)
+    missing = []
+    if not has_letter:
+        missing.append("letter")
+    if not has_digit:
+        missing.append("digit")
+    if not has_special:
+        missing.append("special symbol")
+    if missing:
+        raise ValueError(f"weak token: must contain letter + digit + special symbol (missing: {', '.join(missing)})")
+    return token
+
+
+def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="pyrelay standalone target agent server"
+        description="pyrelay standalone target agent server",
+        epilog=(
+            "Shorthand examples:\n"
+            "  python3 server.py 1.2.3.4 MyToken@2026 gpu-01\n"
+            "  python3 server.py bridge.example.com MyToken@2026\n"
+            "  python3 server.py bridge.example.com:9982 MyToken@2026"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--host", default=os.environ.get("PYRELAY_HOST", "127.0.0.1"),
-                   help="Bridge host (default: 127.0.0.1 or $PYRELAY_HOST)")
-    p.add_argument("--port", type=int, default=int(os.environ.get("PYRELAY_PORT", DEFAULT_PORT)),
-                   help=f"Bridge port (default: {DEFAULT_PORT} or $PYRELAY_PORT)")
-    p.add_argument("--token", default=os.environ.get("PYRELAY_TOKEN", ""),
-                   help="Shared secret token (required, or set $PYRELAY_TOKEN)")
-    p.add_argument("--name", default=os.environ.get("PYRELAY_NAME", ""),
-                   help="Unique node name for this server (default: hostname)")
+    p.add_argument("pos_host", nargs="?", default=None, metavar="HOST[:PORT]",
+                   help="Bridge IP or domain (optional shorthand, e.g. 1.2.3.4 or bridge.example.com)")
+    p.add_argument("pos_token", nargs="?", default=None, metavar="TOKEN",
+                   help="Shared secret token (length > 8, letter + digit + special symbol)")
+    p.add_argument("pos_name", nargs="?", default=None, metavar="NAME",
+                   help="Node name (optional; defaults to system hostname)")
+
+    p.add_argument("--host", default=None,
+                   help="Bridge host (default: $PYRELAY_HOST or 127.0.0.1)")
+    p.add_argument("--port", type=int, default=None,
+                   help=f"Bridge port (default: $PYRELAY_PORT or {DEFAULT_PORT})")
+    p.add_argument("--token", default=None,
+                   help="Shared secret token (or positional TOKEN / $PYRELAY_TOKEN)")
+    p.add_argument("--name", default=None,
+                   help="Unique node name for this server (default: positional NAME / $PYRELAY_NAME / hostname)")
     p.add_argument("--tags", default=os.environ.get("PYRELAY_TAGS", ""),
                    help="Comma-separated tags (e.g. gpu,prod,linux)")
     p.add_argument("--no-replace", action="store_true",
@@ -815,23 +909,34 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--heartbeat", type=float, default=20.0,
                    help="Heartbeat interval in seconds (default: 20)")
     p.add_argument("--debug", action="store_true", help="Enable debug logging")
-    return p.parse_args()
+
+    args = p.parse_args(argv)
+    default_port = args.port if args.port is not None else int(os.environ.get("PYRELAY_PORT", DEFAULT_PORT))
+    raw_host = args.host or args.pos_host or os.environ.get("PYRELAY_HOST") or "127.0.0.1"
+    host, parsed_port = parse_host_port(raw_host, default_port)
+    args.host = validate_host(host)
+    args.port = args.port if args.port is not None else parsed_port
+    args.token = validate_token(args.token or args.pos_token or os.environ.get("PYRELAY_TOKEN", ""))
+    args.name = (args.name or args.pos_name or os.environ.get("PYRELAY_NAME", "")).strip() or socket.gethostname()
+    return args
 
 
 def main() -> None:
-    args = parse_args()
+    try:
+        args = parse_args()
+    except ValueError as e:
+        log.error("Invalid arguments: %s", e)
+        sys.exit(2)
+
     if args.debug:
         log.setLevel(logging.DEBUG)
-    if not args.token:
-        log.error("Missing --token (or set $PYRELAY_TOKEN)")
-        sys.exit(2)
 
     tags = [t.strip() for t in args.tags.split(",") if t.strip()]
     srv = AgentServer(
         host=args.host,
         port=args.port,
         token=args.token,
-        name=args.name or None,
+        name=args.name,
         tags=tags,
         replace=not args.no_replace,
         allowed_root=args.allowed_root,
