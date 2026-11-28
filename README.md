@@ -2,6 +2,15 @@
 
 轻量级、零第三方依赖、对 AI Agent 友好的安全反向中继与远程操作工具（类 `socat` / 反向通道，但原生支持多服务端选择、结构化命令执行、分块文件传输与端到端认证加密）。
 
+> **AI Agent 使用入口**：拉取本仓库后，直接让 Agent 阅读根目录的 [`AGENTS.md`](./AGENTS.md)，并告知中转 IP、端口和 Token 即可自动上手操作。
+>
+> **给 Agent 的一句话提示词示例**：
+> ```text
+> 请拉取 https://github.com/xuntee/pyrelay 并阅读其中的 AGENTS.md。
+> 中转地址：<IP>:9981，Token：<YOUR_TOKEN>。
+> 先列出所有在线服务端，然后帮我检查 gpu-01 上的磁盘和 GPU 状态。
+> ```
+
 ## 架构概览
 
 ```text
